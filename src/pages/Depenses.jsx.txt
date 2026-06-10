@@ -1,0 +1,188 @@
+import React, { useState } from 'react'
+import { Plus, Trash2, Pencil, Receipt, Search } from 'lucide-react'
+import { useApp } from '../context/AppContext'
+import { fmt, fmtDate, todayISO, uid } from '../utils/format'
+import { Sheet, Confirm, EmptyState, PeriodTabs, Toast } from '../components/UI'
+import { useToast } from '../hooks/useToast'
+
+const CATEGORIES = [
+  'Frais de livraison',
+  'Dépenses publicitaires',
+  'Frais assistants',
+  'Autres dépenses'
+]const EMPTY_FORM = { label: '', montant: '', categorie: 'Autre', date: todayISO() }
+
+export default function Depenses() {
+  const { state, dispatch, filterByPeriod } = useApp()
+  const { toast, showToast } = useToast()
+  const [period, setPeriod] = useState('mois')
+  const [sheet, setSheet] = useState(false)
+  const [form, setForm] = useState(EMPTY_FORM)
+  const [editId, setEditId] = useState(null)
+  const [confirmId, setConfirmId] = useState(null)
+  const [filterCat, setFilterCat] = useState('Toutes')
+  const [search, setSearch] = useState('')
+
+  const depenses = filterByPeriod(state.depenses, period)
+  let filtered = filterCat !== 'Toutes' ? depenses.filter(d => d.categorie === filterCat) : depenses
+  if (search) filtered = filtered.filter(d => d.label.toLowerCase().includes(search.toLowerCase()))
+
+  const total = filtered.reduce((s, d) => s + d.montant, 0)
+
+  function openAdd() {
+    setForm({ ...EMPTY_FORM, date: todayISO() })
+    setEditId(null)
+    setSheet(true)
+  }
+
+  function openEdit(d) {
+    setForm({ label: d.label, montant: String(d.montant), categorie: d.categorie, date: d.date })
+    setEditId(d.id)
+    setSheet(true)
+  }
+
+  function handleSave() {
+    const { label, montant, categorie, date } = form
+    if (!label.trim()) return showToast('Libellé requis', 'error')
+    if (!montant || isNaN(+montant)) return showToast('Montant invalide', 'error')
+
+    const entry = { id: editId || uid(), label: label.trim(), montant: +montant, categorie, date }
+
+    if (editId) {
+      dispatch({ type: 'UPDATE_DEPENSE', payload: entry })
+      showToast('Dépense mise à jour ✓')
+    } else {
+      dispatch({ type: 'ADD_DEPENSE', payload: entry })
+      showToast('Dépense enregistrée ✓')
+    }
+    setSheet(false)
+  }
+
+  function handleDelete() {
+    dispatch({ type: 'DELETE_DEPENSE', payload: confirmId })
+    setConfirmId(null)
+    showToast('Dépense supprimée')
+  }
+
+  const cats = ['Toutes', ...CATEGORIES]
+
+  return (
+    <>
+      <Toast toast={toast} />
+
+      <div className="page-content">
+        <PeriodTabs value={period} onChange={setPeriod} />
+
+        {depenses.length > 0 && (
+          <div className="card" style={{ marginBottom: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{filtered.length} dépense{filtered.length > 1 ? 's' : ''}</div>
+              <div style={{ fontSize: 20, fontWeight: 700, color: 'var(--orange)', marginTop: 2 }}>{fmt(total)}</div>
+            </div>
+            <div style={{ textAlign: 'right' }}>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Toutes catégories</div>
+              <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-secondary)', marginTop: 2 }}>{fmt(depenses.reduce((s, d) => s + d.montant, 0))}</div>
+            </div>
+          </div>
+        )}
+
+        {/* Filtre catégorie */}
+        <div className="scroll-row">
+          {cats.map(c => (
+            <button key={c} className={`chip ${filterCat === c ? 'active' : ''}`} onClick={() => setFilterCat(c)}>{c}</button>
+          ))}
+        </div>
+
+        <div className="search-wrap">
+          <Search />
+          <input className="search-input" placeholder="Rechercher…" value={search} onChange={e => setSearch(e.target.value)} />
+        </div>
+
+        {filtered.length === 0 ? (
+          <EmptyState icon={Receipt} text={search ? 'Aucun résultat.' : 'Aucune dépense sur cette période.\nAppuyez sur + pour en ajouter une.'} />
+        ) : (
+          <div className="card">
+            {filtered.map(d => (
+              <div key={d.id} className="list-item">
+                <div className="list-item-main">
+                  <div className="list-item-name">{d.label}</div>
+                  <div className="list-item-sub">{fmtDate(d.date)}</div>
+                  <span className="badge badge-orange" style={{ marginTop: 4 }}>{d.categorie}</span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <div style={{ textAlign: 'right', marginRight: 4 }}>
+                    <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--orange)' }}>{fmt(d.montant)}</div>
+                  </div>
+                  <button className="btn-icon" onClick={() => openEdit(d)}><Pencil size={14} /></button>
+                  <button className="btn-icon danger" onClick={() => setConfirmId(d.id)}><Trash2 size={14} /></button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <button className="fab" onClick={openAdd}><Plus size={24} /></button>
+
+      <Sheet open={sheet} onClose={() => setSheet(false)} title={editId ? 'Modifier la dépense' : 'Nouvelle dépense'}>
+        <div className="form-group">
+          <label className="form-label">Libellé *</label>
+          <input
+            className="form-input"
+            placeholder="Ex : Publicité Facebook"
+            value={form.label}
+            onChange={e => setForm(p => ({ ...p, label: e.target.value }))}
+            autoFocus
+          />
+        </div>
+
+        <div className="form-row">
+          <div className="form-group">
+            <label className="form-label">Montant (FCFA) *</label>
+            <input
+              className="form-input"
+              type="number"
+              inputMode="numeric"
+              placeholder="0"
+              value={form.montant}
+              onChange={e => setForm(p => ({ ...p, montant: e.target.value }))}
+            />
+          </div>
+          <div className="form-group">
+            <label className="form-label">Date</label>
+            <input
+              className="form-input"
+              type="date"
+              value={form.date}
+              onChange={e => setForm(p => ({ ...p, date: e.target.value }))}
+            />
+          </div>
+        </div>
+
+        <div className="form-group">
+          <label className="form-label">Catégorie</label>
+          <select
+            className="form-input"
+            value={form.categorie}
+            onChange={e => setForm(p => ({ ...p, categorie: e.target.value }))}
+            style={{ cursor: 'pointer' }}
+          >
+            {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+          </select>
+        </div>
+
+        <button className="btn btn-primary btn-full" onClick={handleSave}>
+          {editId ? 'Enregistrer les modifications' : '✓ Enregistrer la dépense'}
+        </button>
+      </Sheet>
+
+      <Confirm
+        open={!!confirmId}
+        title="Supprimer cette dépense ?"
+        msg="Cette action est irréversible."
+        onConfirm={handleDelete}
+        onCancel={() => setConfirmId(null)}
+      />
+    </>
+  )
+}
